@@ -1,0 +1,64 @@
+name: incident-board
+
+x-common: &common
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  frontend:
+    <<: *common
+    build: ./frontend
+    image: incident-board/frontend
+    # Only this service is published, and only on this computer
+    ports: ["127.0.0.1:${WEB_PORT:-8080}:8080"]
+    networks: [edge]
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 64m
+    depends_on:
+      backend: { condition: service_healthy }
+
+  backend:
+    <<: *common
+    build: ./backend
+    image: incident-board/backend
+    environment:
+      PORT: 3000
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PGHOST: database
+      PGDATABASE: ${POSTGRES_DB:-incidents}
+      PGUSER: incident_app
+      PGPASSWORD: ${APP_DB_PASSWORD:?run scripts/setup.sh first}
+    networks: [edge, data]
+    mem_limit: 128m
+    depends_on:
+      database: { condition: service_healthy }
+
+  database:
+    <<: *common
+    build: ./database
+    image: incident-board/database
+    user: postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-incidents}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/setup.sh first}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run scripts/setup.sh first}
+    networks: [data]
+    volumes: ["db-data:/var/lib/postgresql/data"]
+    tmpfs: ["/tmp:size=16m", "/var/run/postgresql:size=1m,uid=70,gid=70"]
+    mem_limit: 256m
+    stop_grace_period: 30s
+
+networks:
+  edge:
+  # No route to the internet or to the host: only the API reaches the database
+  data:
+    internal: true
+
+volumes:
+  db-data:
